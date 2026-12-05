@@ -19,9 +19,10 @@
 ## Architecture
 
 ```text
-React/Vite -> Express API -> in-memory domain demo
+React/Vite -> Express API -> PostgreSQL (applicants/payments + outbox)
                        |-> Redis/BullMQ queues -> admit-card worker
-                                            \-> scoring worker
+                                            |-> scoring worker
+                                            \-> domain-event worker -> PostgreSQL inbox
 ```
 
 The API is one deployable process for the domain demo. Redis-backed BullMQ workers provide independent background execution for admit-card metadata and scoring jobs. Domain modules own payment, allocation, scanning, key, publication, and notification state. The intended production split is:
@@ -35,13 +36,13 @@ The API is one deployable process for the domain demo. Redis-backed BullMQ worke
 
 ## Queue and broker
 
-BullMQ over Redis is used for background job queues because it provides durable job state, retries with exponential backoff, stable job IDs, and independent worker scaling with modest local setup. Redis AOF is enabled in Compose. Job results and failures are retained for inspection. Queue workers are `admit-worker` and `scoring-worker`; `npm run scenario:queues` exercises both against the running stack.
+BullMQ over Redis is used for background job queues because it provides durable job state, retries with exponential backoff, stable job IDs, and independent worker scaling with modest local setup. Redis AOF is enabled in Compose. Job results and failures are retained for inspection. Queue workers are `admit-worker`, `scoring-worker`, and `domain-event-worker`; `npm run scenario:queues` exercises the first two against the running stack.
 
-This is not a transactional outbox: application-domain maps remain in API memory, and Redis queue submission is not atomically coupled to domain mutations. PostgreSQL plus an outbox/inbox remains required before horizontal API scaling or production use.
+Application creation and payment confirmation write PostgreSQL domain changes and outbox rows in the same transaction. The API relay claims rows with `FOR UPDATE SKIP LOCKED`, publishes stable event IDs to BullMQ, and marks them published in the database transaction. A domain-event worker records each event in the PostgreSQL inbox exactly once. Domain-specific event handlers are still pending. Centre, allocation, sheet, score, and result state remain in memory, so the system is not ready for horizontal API scaling or production use.
 
 ## Decision records
 
-- **ADR-1 (planned):** Store event/outbox records in the same transaction as domain state. The prototype does not yet implement this.
+- **ADR-1 (partial):** Application and payment changes share a transaction with their outbox events, and delivery is idempotently recorded in an inbox. Domain handlers and other aggregates remain to be implemented.
 - **ADR-2:** Allocate from a sorted snapshot and atomically reserve seats. Recompute only moved candidates on centre cancellation.
 - **ADR-3:** Publish an immutable revision snapshot, not mutable live marks.
 - **ADR-4:** Use a read model for public result lookups so result-day traffic can survive scoring worker failure.
@@ -50,6 +51,7 @@ This is not a transactional outbox: application-domain maps remain in API memory
 
 | Scenario | Status |
 |---|---|
+| PostgreSQL persistence/outbox | Pass: application/payment survive API restart; concurrent callbacks create one payment event; both events reach the inbox |
 | 1 duplicate callback | Pass |
 | 2 deterministic allocation | Pass |
 | 4 admit-card recovery | Partial: Redis job survives all admit workers stopping and restarting; mid-generation process-kill/bulk-run gap test remains incomplete |
@@ -69,6 +71,6 @@ This is not a transactional outbox: application-domain maps remain in API memory
 
 ## Known bugs and limitations
 
-This is an honest assessment prototype, not a production six-service deployment. It uses an in-process store instead of PostgreSQL/Prisma, so cross-process durability and real queue worker scaling are not yet demonstrated. The live prototype prioritises invariants 1-7 and scenario replay.
+This is an honest assessment prototype, not a production six-service deployment. Only applicants and payments currently use PostgreSQL; most domain state is still in-process. The live prototype prioritises invariants 1-7 and scenario replay.
 
 AI was used to generate initial service skeletons and tests. Every automated fix was compiled and verified by the test suite.

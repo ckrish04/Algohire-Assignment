@@ -1,11 +1,26 @@
 import { Worker } from "bullmq";
-import { JobQueues, QUEUE_NAMES, redisConnection, type AdmitCardJob, type ScoringJob } from "./jobs.js";
+import { PostgresRepository, type OutboxEvent } from "./database.js";
+import { QUEUE_NAMES, redisConnection, type AdmitCardJob, type ScoringJob } from "./jobs.js";
 import { scoreAnswers } from "./scoring.js";
 
 const queueName = process.env.QUEUE_NAME;
-if (queueName !== QUEUE_NAMES.admitCards && queueName !== QUEUE_NAMES.scoring) {
-  throw new Error(`QUEUE_NAME must be "${QUEUE_NAMES.admitCards}" or "${QUEUE_NAMES.scoring}"`);
+if (
+  queueName !== QUEUE_NAMES.admitCards &&
+  queueName !== QUEUE_NAMES.scoring &&
+  queueName !== QUEUE_NAMES.domainEvents
+) {
+  throw new Error(`QUEUE_NAME must be "${QUEUE_NAMES.admitCards}", "${QUEUE_NAMES.scoring}", or "${QUEUE_NAMES.domainEvents}"`);
 }
+
+function requiredDatabaseUrl() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is required for the domain event worker");
+  return url;
+}
+
+const database = queueName === QUEUE_NAMES.domainEvents
+  ? new PostgresRepository(requiredDatabaseUrl())
+  : undefined;
 
 const worker = new Worker(queueName, async job => {
   if (queueName === QUEUE_NAMES.admitCards) {
@@ -16,6 +31,13 @@ const worker = new Worker(queueName, async job => {
       artifactKey: `admit-cards/${data.applicantId}/v${data.version}.pdf`,
       qrPayload: `parikshahub://admit-card/${data.applicantId}/v${data.version}`
     };
+  }
+
+  if (queueName === QUEUE_NAMES.domainEvents) {
+    const event = job.data as OutboxEvent;
+    if (!database) throw new Error("domain event database is unavailable");
+    const receipt = await database.consumeOutboxEvent(event.id);
+    return { eventId: event.id, ...receipt };
   }
 
   const data = job.data as ScoringJob;
@@ -47,6 +69,7 @@ worker.on("failed", (job, error) => console.error(JSON.stringify({
 
 const stop = async () => {
   await worker.close();
+  await database?.close();
   process.exit(0);
 };
 process.once("SIGTERM", stop);

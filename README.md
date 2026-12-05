@@ -1,19 +1,23 @@
 # ParikshaHub
 
-ParikshaHub is a full-stack examination-platform prototype. It demonstrates idempotent demo payment callbacks, deterministic accessible allocation, sheet deduplication, versioned scoring, and Redis-backed background queues. Domain records still live in API process memory; this is not production-ready or horizontally safe.
+ParikshaHub is a full-stack examination-platform prototype. It demonstrates idempotent payment callbacks, PostgreSQL persistence for applicants/payments, transactional outbox writes for those operations, deterministic accessible allocation, sheet deduplication, versioned scoring, and Redis-backed background queues. Other domain records still live in API process memory; this is not production-ready or horizontally safe.
 
 ## One-command setup
 
-With Docker and Docker Compose installed:
+With Docker and Docker Compose installed, create the local environment file once, then start the services:
 
-```bash
+```powershell
+Copy-Item .env.example .env
 docker compose up --build
 ```
 
+Replace the example PostgreSQL password in `.env` with a local-only password before starting. `.env` is ignored by Git.
+
 - API: http://localhost:3000
 - Web UI: http://localhost:5173
+- PostgreSQL: localhost:5432
 - Redis: internal to the Compose network
-- Workers: independent `admit-worker` and `scoring-worker` services
+- Workers: independent `admit-worker`, `scoring-worker`, and `domain-event-worker` services
 
 Without Docker:
 
@@ -67,6 +71,12 @@ To verify queued work survives an actual admit-worker stop/restart, run this whi
 npm run scenario:worker-restart
 ```
 
+To verify applicant/payment persistence, concurrent payment idempotency, outbox publishing, and inbox deduplication, run this while Compose is up:
+
+```bash
+npm run scenario:postgres
+```
+
 ## Load test
 
 ```bash
@@ -78,14 +88,14 @@ npm run load -- 1000
 Scale each worker independently:
 
 ```bash
-docker compose up --build --scale admit-worker=3 --scale scoring-worker=2
+docker compose up --build --scale admit-worker=3 --scale scoring-worker=2 --scale domain-event-worker=2
 ```
 
 Queue jobs use stable job IDs, five attempts with exponential backoff, and retained completed/failed job records.
 
 ## Current limitations
 
-PostgreSQL, object storage, production authentication, durable domain records, and a transactional outbox are not implemented. Redis persists queue state with AOF, but application/payment/sheet/result maps reset when the API restarts. Do not use this prototype with real candidate data.
+Object storage and production authentication are not implemented. PostgreSQL persists applicants and payments, and the API dispatches their outbox events to a deduplicated inbox. Domain-specific event handlers are not implemented yet. Centre, allocation, sheet, score, and result records still reset when the API restarts. Do not use this prototype with real candidate data.
 
 ## Documents
 

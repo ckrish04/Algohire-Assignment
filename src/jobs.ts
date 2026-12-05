@@ -4,7 +4,8 @@ import type { ConnectionOptions } from "bullmq";
 
 export const QUEUE_NAMES = {
   admitCards: "admit-cards",
-  scoring: "scoring"
+  scoring: "scoring",
+  domainEvents: "domain-events"
 } as const;
 
 export type QueueName = typeof QUEUE_NAMES[keyof typeof QUEUE_NAMES];

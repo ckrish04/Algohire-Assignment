@@ -2,9 +2,9 @@
 
 ## Deployment
 
-Docker Compose currently starts the API, NGINX frontend, Redis with AOF, and independent admit-card and scoring workers. The worker queues use five exponential retry attempts and retain failed jobs for inspection. A production deployment still needs PostgreSQL with an outbox, object storage, authentication, and rebuildable read models. Domain state currently resets when the API process restarts.
+Docker Compose currently starts PostgreSQL, the API, NGINX frontend, Redis with AOF, and independent admit-card, scoring, and domain-event workers. Applicant/payment writes and their outbox events are persisted transactionally; the API relay dispatches those events and the event worker records deduplicated inbox receipts. Domain handlers, remaining domain persistence, object storage, authentication, and rebuildable read models are still needed. Other domain state currently resets when the API process restarts.
 
-Scale worker replicas independently with `docker compose up --scale admit-worker=3 --scale scoring-worker=2`.
+Scale worker replicas independently with `docker compose up --scale admit-worker=3 --scale scoring-worker=2 --scale domain-event-worker=2`.
 
 ## Admit-card release
 
@@ -30,7 +30,7 @@ Scale worker replicas independently with `docker compose up --scale admit-worker
 - Department webhooks are signed and replayable after endpoint recovery.
 - Corrupt images go to manual review/DLQ and do not block healthy sheets.
 
-The outbox/inbox, durable domain transactions, and object storage controls above are production requirements, not implemented guarantees in this prototype.
+Domain-specific outbox handlers and object storage controls above are production requirements not yet implemented in this prototype.
 
 ## Monitoring and alerts
 

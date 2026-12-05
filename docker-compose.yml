@@ -1,4 +1,19 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: parikshahub
+      POSTGRES_USER: parikshahub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parikshahub -d parikshahub"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -16,8 +31,11 @@ services:
     environment:
       PORT: 3000
       REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://parikshahub:${POSTGRES_PASSWORD}@postgres:5432/parikshahub
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
   admit-worker:
     build: .
@@ -37,6 +55,18 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+  domain-event-worker:
+    build: .
+    command: ["node", "dist/worker.js"]
+    environment:
+      QUEUE_NAME: domain-events
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://parikshahub:${POSTGRES_PASSWORD}@postgres:5432/parikshahub
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
   web:
     build: ./web
     ports:
@@ -45,4 +75,5 @@ services:
       - api
 
 volumes:
+  postgres_data:
   redis_data:

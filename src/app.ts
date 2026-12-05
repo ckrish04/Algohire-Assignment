@@ -5,8 +5,9 @@ import { v4 as uuid } from "uuid";
 import type { AnswerKey, Sheet } from "./types.js";
 import { hashJobIdPart, JobQueues, QUEUE_NAMES, scoringJobId, type QueueName, type ScoringJob } from "./jobs.js";
 import { scoreAnswers } from "./scoring.js";
+import type { PostgresRepository } from "./database.js";
 
-export function createApp(store = new Store(), jobs?: JobQueues) {
+export function createApp(store = new Store(), jobs?: JobQueues, database?: PostgresRepository) {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: "4mb" }));
@@ -57,7 +58,11 @@ export function createApp(store = new Store(), jobs?: JobQueues) {
   app.get("/api/jobs/:queue/:jobId", async (req, res) => {
     if (!jobs) return res.status(503).json({ error: "job queue is unavailable" });
     const queueName = req.params.queue;
-    if (queueName !== QUEUE_NAMES.admitCards && queueName !== QUEUE_NAMES.scoring) {
+    if (
+      queueName !== QUEUE_NAMES.admitCards &&
+      queueName !== QUEUE_NAMES.scoring &&
+      queueName !== QUEUE_NAMES.domainEvents
+    ) {
       return res.status(400).json({ error: "unknown queue" });
     }
     const job = await jobs.get(queueName as QueueName, req.params.jobId);
@@ -70,7 +75,7 @@ export function createApp(store = new Store(), jobs?: JobQueues) {
     res.json({ token: `demo-${role}-token`, role });
   });
 
-  app.post("/api/applications", (req, res) => {
+  app.post("/api/applications", async (req, res) => {
     const id = String(req.body.id || `CAND-${uuid().slice(0, 8).toUpperCase()}`);
     const applicant = {
       id, name: String(req.body.name || "Candidate"),
@@ -80,14 +85,31 @@ export function createApp(store = new Store(), jobs?: JobQueues) {
       applicationTime: String(req.body.applicationTime || store.clock().toISOString()),
       dateOfBirth: String(req.body.dateOfBirth || "2000-01-01"), paid: false
     };
+    if (database) await database.createApplicant(applicant);
     store.applicants.set(id, applicant);
     store.payments.set(id, { applicantId: id, status: "pending" });
     store.bus.publish("application.created", { applicantId: id });
     res.status(201).json(applicant);
   });
 
-  app.post("/api/payments/:applicantId/callback", (req, res) => {
+  app.post("/api/payments/:applicantId/callback", async (req, res) => {
     const { applicantId } = req.params;
+    if (database) {
+      const gatewayId = String(req.body.gatewayId || `GW-${uuid()}`);
+      const payment = await database.confirmPayment(applicantId, gatewayId);
+      if (!payment) return res.status(404).json({ error: "applicant not found" });
+      if (payment.idempotent) {
+        const applicant = store.applicants.get(applicantId);
+        if (applicant) applicant.paid = true;
+        store.payments.set(applicantId, { applicantId, status: "paid" });
+        return res.json({ applicantId, status: "paid", idempotent: true });
+      }
+      const applicant = store.applicants.get(applicantId);
+      if (applicant) applicant.paid = true;
+      store.payments.set(applicantId, { applicantId, status: "paid", gatewayId });
+      store.bus.publish("payment.confirmed", { applicantId, gatewayId });
+      return res.json({ applicantId, status: "paid", idempotent: false });
+    }
     const existing = store.payments.get(applicantId);
     if (!existing) return res.status(404).json({ error: "applicant not found" });
     if (existing.status === "paid") return res.json({ applicantId, status: "paid", idempotent: true });
@@ -99,8 +121,11 @@ export function createApp(store = new Store(), jobs?: JobQueues) {
     res.json({ applicantId, status: "paid", idempotent: false });
   });
 
-  app.get("/api/payments/:applicantId", (req, res) => {
-    res.json(store.payments.get(req.params.applicantId) || { error: "not found" });
+  app.get("/api/payments/:applicantId", async (req, res) => {
+    const payment = database
+      ? await database.getPayment(req.params.applicantId)
+      : store.payments.get(req.params.applicantId);
+    res.json(payment || { error: "not found" });
   });
 
   app.post("/api/centres", (req, res) => {
