@@ -1,5 +1,17 @@
 import { v4 as uuid } from "uuid";
-import { Applicant, Centre, Sheet, Seat, AnswerKey } from "./types.js";
+import { AdmitCard, Applicant, Centre, Sheet, Seat, AnswerKey } from "./types.js";
+import type { NormalizationParameters } from "./scoring.js";
+
+type ResultSnapshotMark = {
+  applicantId: string;
+  sheetId: string;
+  raw: number;
+  normalised: number;
+  wrong: number;
+  keyVersion: number;
+  normalizationVersion: number;
+  rank: number;
+};
 
 export class EventBus {
   private handlers = new Map<string, Array<(event: any) => void>>();
@@ -32,19 +44,101 @@ export class Store {
   centres = new Map<string, Centre>();
   seats = new Map<string, Seat>();
   sheets = new Map<string, Sheet>();
-  payments = new Map<string, { applicantId: string; status: "pending" | "paid"; gatewayId?: string }>();
+  scanBatches = new Map<string, {
+    status: "processing" | "completed";
+    totalItems: number;
+    processedItems: number;
+    uploadKeys: Set<string>;
+  }>();
+  attendance = new Map<string, "present" | "absent">();
+  payments = new Map<string, {
+    applicantId: string;
+    status: "pending" | "paid";
+    gatewayId?: string;
+    razorpayOrderId?: string;
+    amountPaise?: number;
+  }>();
   paymentRefunds = new Map<string, boolean>();
-  objections = new Map<string, { applicantId: string; question: number; paid: boolean; status: "pending" | "upheld" | "rejected"; refunded: boolean }>();
+  objections = new Map<string, {
+    applicantId: string;
+    question: number;
+    fee: 100;
+    paid: true;
+    status: "pending" | "upheld" | "rejected";
+    refunded: boolean;
+    refundId?: string;
+  }>();
   keys = new Map<string, AnswerKey>();
-  admitCards = new Map<string, { applicantId: string; version: number; status: "generating" | "ready" | "invalid"; pdfUrl?: string }>();
-  marks = new Map<string, { raw: number; normalised: number; wrong: number; keyVersion: number; sheetId: string }>();
-  notifications = new Map<string, { candidateId: string; channel: string; type: string; delivered: boolean }>();
-  departmentDeliveries = new Map<string, { endpoint: string; revision: number; delivered: boolean; attempts: number }>();
+  admitCards = new Map<string, AdmitCard>();
+  admitCardTokens = new Map<string, { applicantId: string; version: number }>();
+  marks = new Map<string, {
+    raw: number;
+    normalised: number;
+    wrong: number;
+    keyVersion: number;
+    normalizationVersion: number;
+    sheetId: string;
+  }>();
+  normalizationVersions = new Map<number, NormalizationParameters[]>([
+    [1, [1, 2, 3].map(shift => ({
+      shift,
+      shiftMean: 0,
+      shiftStandardDeviation: 1,
+      overallMean: 0,
+      overallStandardDeviation: 1
+    }))]
+  ]);
+  resultSnapshots = new Map<number, Map<string, ResultSnapshotMark>>();
+  notifications = new Map<string, {
+    candidateId: string;
+    channel: string;
+    type: string;
+    revision: number;
+    delivered: boolean;
+    attempts: number;
+  }>();
+  smsAttemptTimes = new Map<string, number[]>();
+  departmentDeliveries = new Map<string, {
+    endpoint: string;
+    revision: number;
+    delivered: boolean;
+    attempts: number;
+    signature: string;
+    payload: Record<string, unknown>;
+  }>();
   revision = 0;
   published = false;
   publishMinute = "2099-12-31T10:00:00.000Z";
   admissionCounter = 0;
   clock = () => new Date();
+
+  snapshotResults(revision: number) {
+    const ranked = [...this.marks.entries()].map(([applicantId, mark]) => ({
+      applicantId,
+      ...mark,
+      applicationTime: this.applicants.get(applicantId)?.applicationTime || ""
+    })).sort((a, b) =>
+      b.normalised - a.normalised ||
+      b.raw - a.raw ||
+      a.applicationTime.localeCompare(b.applicationTime) ||
+      a.applicantId.localeCompare(b.applicantId)
+    );
+    const snapshot = new Map<string, ResultSnapshotMark>();
+    ranked.forEach((mark, index) => {
+      snapshot.set(mark.applicantId, {
+        applicantId: mark.applicantId,
+        sheetId: mark.sheetId,
+        raw: mark.raw,
+        normalised: mark.normalised,
+        wrong: mark.wrong,
+        keyVersion: mark.keyVersion,
+        normalizationVersion: mark.normalizationVersion,
+        rank: index + 1
+      });
+    });
+    this.resultSnapshots.set(revision, snapshot);
+    return [...snapshot.values()];
+  }
 
   seedDemo() {
     for (let i = 1; i <= 12; i++) {

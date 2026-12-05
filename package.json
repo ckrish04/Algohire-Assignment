@@ -11,10 +11,12 @@
     "scenario": "npm run build && node dist/scenarios/run.js",
     "scenario:queues": "npm run build && node dist/scenarios/queue-smoke.js",
     "scenario:worker-restart": "npm run build && node dist/scenarios/worker-restart.js",
+    "scenario:scan-crash": "npm run build && node dist/scenarios/scan-crash-recovery.js",
     "scenario:postgres": "npm run build && node dist/scenarios/postgres-persistence.js",
     "load": "npm run build && node dist/load/run.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1185.0",
     "bullmq": "^6.7.12",
     "cors": "^2.8.5",
     "express": "^5.1.0",

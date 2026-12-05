@@ -4,32 +4,50 @@ info:
   version: 1.0.0
 servers:
   - url: http://localhost:3000
+security:
+  - BearerAuth: []
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: signed token
 paths:
   /api/health:
     get:
+      security: []
       responses:
         "200": { description: Healthy }
   /api/auth/login:
     post:
+      security: []
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [username, password]
               properties:
-                role: { type: string }
+                username: { type: string }
+                password: { type: string, format: password }
       responses:
-        "200": { description: Demo token }
+        "200": { description: Signed bearer token and assigned role }
+        "401": { description: Invalid credentials }
+        "429": { description: Login rate limit exceeded }
   /api/applications:
     post:
+      security: []
       requestBody:
         content:
           application/json:
             schema:
               type: object
+              required: [name, phone]
               properties:
                 id: { type: string }
                 name: { type: string }
+                phone: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
                 districtPreferences:
                   type: array
                   items: { type: string }
@@ -43,7 +61,74 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200": { description: Idempotent payment confirmation }
+        "200": { description: Idempotent demo payment confirmation; disabled when Razorpay is configured }
+  /api/payments/{applicantId}/order:
+    post:
+      responses:
+        "200": { description: Razorpay order for the configured INR application fee }
+        "503": { description: Razorpay is not configured }
+  /api/payments/{applicantId}/verify:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [razorpay_order_id, razorpay_payment_id, razorpay_signature]
+              properties:
+                razorpay_order_id: { type: string }
+                razorpay_payment_id: { type: string }
+                razorpay_signature: { type: string }
+      responses:
+        "200": { description: Payment confirmed only after provider reports capture }
+        "202": { description: Payment is not captured yet }
+        "400": { description: Invalid signature or provider payment mismatch }
+  /api/webhooks/razorpay:
+    post:
+      security: []
+      description: Requires X-Razorpay-Signature over the exact raw JSON body.
+      responses:
+        "200": { description: Captured payment recorded }
+        "204": { description: Event ignored }
+        "401": { description: Invalid webhook signature }
+  /api/objections:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicantId, question]
+              properties:
+                applicantId: { type: string }
+                question: { type: integer, minimum: 1 }
+      responses:
+        "201": { description: Objection filed and simulated fee paid }
+        "200": { description: Idempotent duplicate submission }
+        "400": { description: Invalid objection request }
+        "409": { description: Registration payment required }
+  /api/objections/{id}/decide:
+    post:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [upheld, rejected] }
+      responses:
+        "200": { description: Decision recorded; upheld objections are refunded once }
+        "404": { description: Objection not found }
+        "400": { description: Invalid decision }
   /api/allocate:
     post:
       responses:
@@ -57,15 +142,186 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: Current card status }
-        "202": { description: Card generation in progress }
+        "202": { description: Card generation in progress; includes version and job ID }
+        "409": { description: Payment or valid seat allocation is required }
+  /api/admit-cards/{applicantId}/generate:
+    post:
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        "202": { description: Versioned PDF generation queued }
+        "200": { description: Current card is already ready }
+  /api/admit-cards/{applicantId}/pdf:
+    get:
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Current valid admit-card PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "404": { description: No current generated card }
+  /api/admit-cards/verify/{token}:
+    get:
+      security: []
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Status-only QR verification
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid]
+                properties:
+                  valid: { type: boolean }
+  /api/admit-cards/photograph:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicantId, photoUrl]
+              properties:
+                applicantId: { type: string }
+                photoUrl:
+                  type: string
+                  description: Candidate image data URL or existing photo reference
+      responses:
+        "202": { description: Photo saved and urgent card reissue queued }
+        "400": { description: Invalid or oversized photo reference }
+        "404": { description: Applicant not found }
   /api/sheets/upload:
     post:
       responses:
-        "201": { description: Upload accepted }
+        "201": { description: Upload accepted; absent candidates remain unscored }
+        "400": { description: Invalid sheet data }
+  /api/scans/ocr:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicantId, shift, imageData]
+              properties:
+                applicantId: { type: string }
+                shift: { type: integer, minimum: 1, maximum: 3 }
+                uploadKey: { type: string }
+                handwritten: { type: boolean }
+                imageData: { type: string, description: Base64 PNG/JPEG data URL, maximum 2 MiB decoded }
+      responses:
+        "201": { description: Sheet stored and OCR output returned; uncertain scans require manual review }
+        "400": { description: Invalid scan request }
+        "503": { description: Storage or OCR service unavailable }
+  /api/scans/batches:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batchId, totalItems, sheets]
+              properties:
+                batchId: { type: string }
+                totalItems: { type: integer, minimum: 1 }
+                sheets:
+                  type: array
+                  maxItems: 500
+                  items: { type: object }
+      responses:
+        "200": { description: Batch fully ingested }
+        "202": { description: Partial batch durably accepted and resumable }
+        "409": { description: Batch ID reused with conflicting item count }
+  /api/scans/batches/{batchId}:
+    get:
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Batch progress and completion state }
+        "404": { description: Batch not found }
+  /api/attendance/reconcile:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shift, presentApplicantIds]
+              properties:
+                shift: { type: integer, minimum: 1, maximum: 3 }
+                presentApplicantIds: { type: array, items: { type: string } }
+      responses:
+        "200": { description: Attendance reconciled; scheduled candidates not listed are absent and excluded from scoring }
+        "400": { description: Invalid or unallocated present candidate }
+  /api/sheets/review-queue:
+    get:
+      parameters:
+        - in: query
+          name: shift
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 3 }
+      responses:
+        "200": { description: Corrupt and manual-review sheets }
+  /api/sheets/{sheetId}/review:
+    post:
+      parameters:
+        - in: path
+          name: sheetId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Corrected answers returned to scoring queue }
+        "400": { description: Invalid corrected answers }
+        "404": { description: Sheet not found }
+  /api/sheets/{sheetId}/image:
+    get:
+      responses:
+        "200": { description: Private source image for controller review }
+        "404": { description: Sheet image not found }
   /api/answer-keys:
     post:
       responses:
         "201": { description: Versioned answer key }
+  /api/normalization-versions:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, parameters]
+              properties:
+                version: { type: integer, minimum: 1 }
+                parameters:
+                  type: array
+                  minItems: 3
+                  maxItems: 3
+                  items: { type: object }
+      responses:
+        "201": { description: Immutable normalization parameters for all shifts }
+        "400": { description: Invalid normalization parameters }
+        "409": { description: Version is not newer than the current version }
   /api/score:
     post:
       responses:
@@ -117,7 +373,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [admit-cards, scoring]
+            enum: [admit-cards, scoring, domain-events]
         - in: path
           name: jobId
           required: true
@@ -128,8 +384,24 @@ paths:
   /api/results/publish:
     post:
       responses:
-        "200": { description: Published revision }
+        "200": { description: Published immutable result snapshot }
         "409": { description: Readable sheets remain unscored }
+        "425": { description: Scheduled publication minute has not arrived }
+  /api/results/schedule:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publishMinute]
+              properties:
+                publishMinute: { type: string, format: date-time }
+      responses:
+        "200": { description: Publication time scheduled }
+        "400": { description: Invalid publication time }
+        "409": { description: Results have already been published }
   /api/results/{applicantId}:
     get:
       parameters:
@@ -138,5 +410,46 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200": { description: Published result }
+        "200": { description: Current immutable published result with merit rank }
         "404": { description: Unpublished or missing result }
+  /api/merit:
+    get:
+      responses:
+        "200": { description: Merit list from the current published revision }
+        "404": { description: Results not yet published }
+  /api/results/read-model/rebuild:
+    post:
+      responses:
+        "200": { description: Rebuildable result read model refreshed from immutable snapshots }
+        "409": { description: Results must be published before rebuilding }
+  /api/notifications/sms:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidateId]
+              properties:
+                candidateId: { type: string }
+                type: { type: string }
+                revision: { type: integer, minimum: 0 }
+      responses:
+        "200": { description: Idempotent notification submission status and channel attempts }
+        "404": { description: Candidate not found }
+  /api/departments/notify:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endpoint: { type: string, description: Ignored when a configured HTTPS endpoint is used; simulator identifier otherwise }
+                revision: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: HMAC-signed webhook or local simulator status; retries reuse the signature and revision key }
+        "400": { description: Invalid endpoint or revision }
+        "409": { description: Revision is not current or delivery payload conflicts }

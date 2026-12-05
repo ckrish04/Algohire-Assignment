@@ -17,7 +17,12 @@ export function hashJobIdPart(value: string) {
 export type AdmitCardJob = {
   applicantId: string;
   candidateName: string;
+  centreId: string;
+  shift: number;
   version: number;
+  verificationToken: string;
+  verificationUrl: string;
+  photoUrl?: string;
 };
 
 export type ScoringJob = {
@@ -72,9 +77,10 @@ export class JobQueues {
     return queue;
   }
 
-  async enqueue(name: QueueName, task: string, data: object, jobId: string) {
+  async enqueue(name: QueueName, task: string, data: object, jobId: string, priority = 10) {
     const job = await this.queue(name).add(task, data, {
       jobId,
+      priority,
       attempts: 5,
       backoff: { type: "exponential", delay: 1000 },
       removeOnComplete: false,

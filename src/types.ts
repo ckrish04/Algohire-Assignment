@@ -1,6 +1,9 @@
+export type AccessRole = "candidate" | "controller" | "finance" | "department";
+
 export type Applicant = {
   id: string;
   name: string;
+  phone?: string;
   photoUrl?: string;
   districtPreferences: string[];
   accessibility?: "ground-floor" | "scribe" | "both";
@@ -40,4 +43,11 @@ export type AnswerKey = {
   version: number;
   shift: number;
   answers: (number[] | null)[];
+};
+
+export type AdmitCard = {
+  applicantId: string;
+  version: number;
+  status: "generating" | "ready" | "invalid" | "failed";
+  pdfUrl?: string;
 };

@@ -8,6 +8,14 @@ export type ScoringKey = {
   overallStandardDeviation: number;
 };
 
+export type NormalizationParameters = {
+  shift: number;
+  shiftMean: number;
+  shiftStandardDeviation: number;
+  overallMean: number;
+  overallStandardDeviation: number;
+};
+
 export function scoreAnswers(answers: number[], key: ScoringKey) {
   const parameters = [
     key.shiftMean,

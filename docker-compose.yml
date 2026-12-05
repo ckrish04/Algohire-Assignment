@@ -24,18 +24,52 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  object-storage:
+    image: ghcr.io/mikeshanahan/locals3@sha256:33a900018990947924e166cd710a462113a94ec9294afe21138d1aa5e1a9ae01
+    environment:
+      LOCALS3_BUCKETS: parikshahub
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-parikshahub}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-development-only}
+    ports:
+      - "9000:9000"
+    volumes:
+      - object_storage_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/locals3", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
   api:
     build: .
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       PORT: 3000
       REDIS_URL: redis://redis:6379
       DATABASE_URL: postgresql://parikshahub:${POSTGRES_PASSWORD}@postgres:5432/parikshahub
+      OBJECT_STORAGE_ENDPOINT: http://object-storage:9000
+      OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-parikshahub}
+      OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-local-development-only}
+      OBJECT_STORAGE_BUCKET: parikshahub
+      PUBLIC_API_URL: http://localhost:3000
+      APPLICATION_FEE_PAISE: ${APPLICATION_FEE_PAISE:-10000}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_SMS_FROM: ${TWILIO_SMS_FROM:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-}
+      DEPARTMENT_WEBHOOK_URL: ${DEPARTMENT_WEBHOOK_URL:-}
+      DEPARTMENT_WEBHOOK_SECRET: ${DEPARTMENT_WEBHOOK_SECRET:-}
+      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:?Set AUTH_TOKEN_SECRET in .env}
+      AUTH_USERS: ${AUTH_USERS:?Set AUTH_USERS in .env}
     depends_on:
       redis:
         condition: service_healthy
       postgres:
+        condition: service_healthy
+      object-storage:
         condition: service_healthy
   admit-worker:
     build: .
@@ -43,8 +77,19 @@ services:
     environment:
       QUEUE_NAME: admit-cards
       REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://parikshahub:${POSTGRES_PASSWORD}@postgres:5432/parikshahub
+      OBJECT_STORAGE_ENDPOINT: http://object-storage:9000
+      OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER:-parikshahub}
+      OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-local-development-only}
+      OBJECT_STORAGE_BUCKET: parikshahub
+      PUBLIC_API_URL: http://localhost:3000
+      ADMIT_CARD_TEST_DELAY_MS: ${ADMIT_CARD_TEST_DELAY_MS:-0}
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      object-storage:
         condition: service_healthy
   scoring-worker:
     build: .
@@ -77,3 +122,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  object_storage_data:
