@@ -70,6 +70,61 @@ paths:
     post:
       responses:
         "200": { description: Scores and lineage recorded }
+  /api/jobs/admit-cards:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicantId]
+              properties:
+                applicantId: { type: string }
+      responses:
+        "202": { description: Admit-card job queued }
+  /api/jobs/scoring:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sheetId, answers, key]
+              properties:
+                sheetId: { type: string }
+                answers: { type: array, items: { type: integer } }
+                key:
+                  type: array
+                  items:
+                    type: array
+                    nullable: true
+                    items: { type: integer }
+                keyVersion: { type: integer }
+                normalizationVersion: { type: integer }
+                shiftMean: { type: number }
+                shiftStandardDeviation: { type: number }
+                overallMean: { type: number }
+                overallStandardDeviation: { type: number }
+      responses:
+        "202": { description: Scoring job queued }
+  /api/jobs/{queue}/{jobId}:
+    get:
+      parameters:
+        - in: path
+          name: queue
+          required: true
+          schema:
+            type: string
+            enum: [admit-cards, scoring]
+        - in: path
+          name: jobId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Queue job status/result }
+        "404": { description: Job not found }
   /api/results/publish:
     post:
       responses:

@@ -19,13 +19,12 @@
 ## Architecture
 
 ```text
-React/Vite -> Express API -> PostgreSQL/transactional store
-                       |-> In-process broker demo -> workers/queues
-                       |-> Object-storage URLs
-                         -> rebuildable read models
+React/Vite -> Express API -> in-memory domain demo
+                       |-> Redis/BullMQ queues -> admit-card worker
+                                            \-> scoring worker
 ```
 
-The implemented API is one deployable process for a readable baseline. Domain modules own payment, allocation, scanning, key, publication, and notification state and expose only HTTP interfaces. The intended production split is:
+The API is one deployable process for the domain demo. Redis-backed BullMQ workers provide independent background execution for admit-card metadata and scoring jobs. Domain modules own payment, allocation, scanning, key, publication, and notification state. The intended production split is:
 
 - **Application/Payment**
 - **Allocation/Admit-card**
@@ -36,11 +35,13 @@ The implemented API is one deployable process for a readable baseline. Domain mo
 
 ## Queue and broker
 
-The demo broker uses in-memory topics. Production should use RabbitMQ or Kafka, but RabbitMQ is preferred for retry/DLQ job semantics and Kafka is preferred for immutable event history if replay volume justifies the operational cost. Each event carries `id`, `type`, `version`, `correlationId`, and timestamp. Messages use upload keys and application/gateway IDs as idempotency keys.
+BullMQ over Redis is used for background job queues because it provides durable job state, retries with exponential backoff, stable job IDs, and independent worker scaling with modest local setup. Redis AOF is enabled in Compose. Job results and failures are retained for inspection. Queue workers are `admit-worker` and `scoring-worker`; `npm run scenario:queues` exercises both against the running stack.
+
+This is not a transactional outbox: application-domain maps remain in API memory, and Redis queue submission is not atomically coupled to domain mutations. PostgreSQL plus an outbox/inbox remains required before horizontal API scaling or production use.
 
 ## Decision records
 
-- **ADR-1:** Store event/outbox records in the same transaction as domain state. Never publish directly after a database commit outside an outbox pattern.
+- **ADR-1 (planned):** Store event/outbox records in the same transaction as domain state. The prototype does not yet implement this.
 - **ADR-2:** Allocate from a sorted snapshot and atomically reserve seats. Recompute only moved candidates on centre cancellation.
 - **ADR-3:** Publish an immutable revision snapshot, not mutable live marks.
 - **ADR-4:** Use a read model for public result lookups so result-day traffic can survive scoring worker failure.
@@ -51,7 +52,7 @@ The demo broker uses in-memory topics. Production should use RabbitMQ or Kafka, 
 |---|---|
 | 1 duplicate callback | Pass |
 | 2 deterministic allocation | Pass |
-| 4 admit-card recovery | Demo pass |
+| 4 admit-card recovery | Partial: Redis job survives all admit workers stopping and restarting; mid-generation process-kill/bulk-run gap test remains incomplete |
 | 7 upload dedupe | Pass |
 | 10 revised-key rescore | Demo pass |
 | 3 cancellation | Demo pass |

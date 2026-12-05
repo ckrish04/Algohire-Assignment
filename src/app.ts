@@ -3,12 +3,67 @@ import cors from "cors";
 import { Store } from "./store.js";
 import { v4 as uuid } from "uuid";
 import type { AnswerKey, Sheet } from "./types.js";
+import { hashJobIdPart, JobQueues, QUEUE_NAMES, scoringJobId, type QueueName, type ScoringJob } from "./jobs.js";
+import { scoreAnswers } from "./scoring.js";
 
-export function createApp(store = new Store()) {
+export function createApp(store = new Store(), jobs?: JobQueues) {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: "4mb" }));
   app.get("/api/health", (_req, res) => res.json({ ok: true, revision: store.revision }));
+
+  app.post("/api/jobs/admit-cards", async (req, res) => {
+    if (!jobs) return res.status(503).json({ error: "job queue is unavailable" });
+    const applicantId = String(req.body.applicantId || "");
+    const applicant = store.applicants.get(applicantId);
+    if (!applicant) return res.status(404).json({ error: "applicant not found" });
+    const version = (store.admitCards.get(applicantId)?.version || 0) + 1;
+    const job = await jobs.enqueue(
+      QUEUE_NAMES.admitCards,
+      "generate-admit-card",
+      { applicantId, candidateName: applicant.name, version },
+      `admit-${hashJobIdPart(applicantId)}-v${version}`
+    );
+    res.status(202).json(job);
+  });
+
+  app.post("/api/jobs/scoring", async (req, res) => {
+    if (!jobs) return res.status(503).json({ error: "job queue is unavailable" });
+    const data = req.body as Partial<ScoringJob>;
+    if (
+      typeof data.sheetId !== "string" || !data.sheetId ||
+      !Array.isArray(data.answers) || !data.answers.every(Number.isInteger) ||
+      !Array.isArray(data.key) ||
+      !data.key.every(answer => answer === null || (Array.isArray(answer) && answer.every(Number.isInteger))) ||
+      !Number.isInteger(data.keyVersion) || !Number.isInteger(data.normalizationVersion) ||
+      typeof data.shiftMean !== "number" || !Number.isFinite(data.shiftMean) ||
+      typeof data.shiftStandardDeviation !== "number" || !Number.isFinite(data.shiftStandardDeviation) ||
+      data.shiftStandardDeviation <= 0 ||
+      typeof data.overallMean !== "number" || !Number.isFinite(data.overallMean) ||
+      typeof data.overallStandardDeviation !== "number" || !Number.isFinite(data.overallStandardDeviation)
+    ) {
+      return res.status(400).json({ error: "invalid scoring payload or normalization parameters" });
+    }
+    const scoringData = data as ScoringJob;
+    const job = await jobs.enqueue(
+      QUEUE_NAMES.scoring,
+      "score-sheet",
+      scoringData,
+      scoringJobId(scoringData)
+    );
+    res.status(202).json(job);
+  });
+
+  app.get("/api/jobs/:queue/:jobId", async (req, res) => {
+    if (!jobs) return res.status(503).json({ error: "job queue is unavailable" });
+    const queueName = req.params.queue;
+    if (queueName !== QUEUE_NAMES.admitCards && queueName !== QUEUE_NAMES.scoring) {
+      return res.status(400).json({ error: "unknown queue" });
+    }
+    const job = await jobs.get(queueName as QueueName, req.params.jobId);
+    if (!job) return res.status(404).json({ error: "job not found" });
+    res.json(job);
+  });
 
   app.post("/api/auth/login", (req, res) => {
     const role = String(req.body.role || "candidate");
@@ -215,17 +270,16 @@ export function createApp(store = new Store()) {
       if (sheet.status === "corrupt" || sheet.status === "manual-review" || sheet.status === "absent") continue;
       const key = revisedKeys.find(k => k.shift === sheet.shift);
       if (!key) continue;
-      let raw = 0;
-      let wrong = 0;
-      sheet.answers.forEach((answer, i) => {
-        const correct = key.answers[i];
-        if (correct === null) raw += 1;
-        else if (answer === -1) return;
-        else if (correct.includes(answer)) raw += 1;
-        else { raw -= 0.25; wrong++; }
+      const score = scoreAnswers(sheet.answers, {
+        answers: key.answers,
+        keyVersion: key.version,
+        normalizationVersion: 1,
+        shiftMean: 0,
+        shiftStandardDeviation: 1,
+        overallMean: 0,
+        overallStandardDeviation: 1
       });
-      const normalised = Math.round(raw * 100) / 100;
-      store.marks.set(sheet.applicantId, { raw, normalised, wrong, keyVersion: key.version, sheetId: sheet.id });
+      store.marks.set(sheet.applicantId, { ...score, sheetId: sheet.id });
       sheet.status = "scored";
       scored++;
     }

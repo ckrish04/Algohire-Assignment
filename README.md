@@ -1,6 +1,6 @@
 # ParikshaHub
 
-ParikshaHub is a full-stack demonstration of an examination platform from application through result publication. The repository intentionally implements the minimum honestly: it is complete for core idempotency, allocation, sheet deduplication, scoring lineage, and scenario replay, while clearly recording later-scale features that remain design work.
+ParikshaHub is a full-stack examination-platform prototype. It demonstrates idempotent demo payment callbacks, deterministic accessible allocation, sheet deduplication, versioned scoring, and Redis-backed background queues. Domain records still live in API process memory; this is not production-ready or horizontally safe.
 
 ## One-command setup
 
@@ -12,6 +12,8 @@ docker compose up --build
 
 - API: http://localhost:3000
 - Web UI: http://localhost:5173
+- Redis: internal to the Compose network
+- Workers: independent `admit-worker` and `scoring-worker` services
 
 Without Docker:
 
@@ -51,6 +53,20 @@ npm run scenario -- 10
 
 Seeded scenario scripts are repeatable and run against the live Express application.
 
+For real Redis-backed worker processing, start the Compose stack and run:
+
+```bash
+npm run scenario:queues
+```
+
+It submits admit-card and scoring jobs to Redis and checks completed worker results. Scenario 4's kill/restart behavior remains simulated by the in-process scenario runner.
+
+To verify queued work survives an actual admit-worker stop/restart, run this while Compose is up (it stops and restarts all admit-worker replicas):
+
+```bash
+npm run scenario:worker-restart
+```
+
 ## Load test
 
 ```bash
@@ -59,11 +75,17 @@ npm run load -- 1000
 
 ## Scale a worker
 
-The workers are represented by queue-backed modules in the architecture and scenario runner. In the Docker deployment, scale the API replica set; for a broker deployment:
+Scale each worker independently:
 
 ```bash
-docker compose up --build --scale api=3
+docker compose up --build --scale admit-worker=3 --scale scoring-worker=2
 ```
+
+Queue jobs use stable job IDs, five attempts with exponential backoff, and retained completed/failed job records.
+
+## Current limitations
+
+PostgreSQL, object storage, production authentication, durable domain records, and a transactional outbox are not implemented. Redis persists queue state with AOF, but application/payment/sheet/result maps reset when the API restarts. Do not use this prototype with real candidate data.
 
 ## Documents
 

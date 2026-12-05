@@ -1,13 +1,48 @@
 services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   api:
     build: .
     ports:
       - "3000:3000"
     environment:
       PORT: 3000
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+  admit-worker:
+    build: .
+    command: ["node", "dist/worker.js"]
+    environment:
+      QUEUE_NAME: admit-cards
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+  scoring-worker:
+    build: .
+    command: ["node", "dist/worker.js"]
+    environment:
+      QUEUE_NAME: scoring
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
   web:
     build: ./web
     ports:
       - "5173:80"
     depends_on:
       - api
+
+volumes:
+  redis_data:

@@ -1,20 +1,22 @@
 # Events and Queues
 
-All events contain `id`, `type`, `version`, `correlationId`, `at`, and `payload`.
+BullMQ queues use Redis job IDs as idempotency keys. Completed and failed jobs remain available for status inspection. Retries are capped at five attempts with exponential backoff starting at one second; exhausted jobs remain failed for operator inspection.
 
-| Queue/topic | Producer | Consumer | Retry/DLQ |
+| Queue | Producer | Consumer | Payload and retry |
 |---|---|---|---|
-| `application.created.v1` | Application | Allocation | 5 exponential retries, DLQ |
-| `payment.confirmed.v1` | Payment | Allocation | Gateway transaction ID dedupe |
-| `allocation.completed.v1` | Allocation | Admit-card | Job ID/checkpoint |
-| `admit-card.invalidated.v1` | Admit-card | Card worker/QR | Applicant and card version dedupe |
-| `sheet.uploaded.v1` | Ingestion | Scoring | Upload key dedupe |
-| `key.revised.v1` | Answer-key | Scoring | Key version correlation |
-| `score.completed.v1` | Scoring | Normalisation | Sheet/key/normalisation compound key |
-| `result.published.v1` | Publication | Read model/Notification | Revision ID; outbox replay |
-| `result.revised.v1` | Publication | Read model/Department | Revision ID |
-| `objection.refunded.v1` | Objection | Finance | Objection ID exactly once |
+| `admit-cards` | `POST /api/jobs/admit-cards` | Admit-card worker | `{ applicantId, candidateName, version }`; job ID uses a SHA-256 hash of the applicant ID |
+| `scoring` | `POST /api/jobs/scoring` | Scoring worker | Sheet ID, answers, key/version, normalisation parameters; job ID includes SHA-256 hashes of the sheet ID and scoring payload |
+
+Both job endpoints return a queue and job ID. `GET /api/jobs/{queue}/{jobId}` reports waiting, active, completed, or failed state, result/error and attempts. Admit-card jobs currently produce artifact metadata and a QR payload, not a stored PDF. The legacy domain events below are in-process only and are not yet published through Redis:
+
+| In-process event | Producer | Intended consumer |
+|---|---|---|
+| `application.created.v1` | Application | Allocation |
+| `payment.confirmed.v1` | Payment | Allocation |
+| `sheet.uploaded.v1` | Ingestion | Scoring |
+| `result.published.v1` | Publication | Read model/Notification |
+| `result.revised.v1` | Publication | Read model/Department |
 
 ## Compatibility
 
-Consumers tolerate unknown fields and missing optional fields. Breaking payload changes use a new major version and run consumers side by side. Events arriving twice are deduplicated through aggregate IDs; events arriving late/out of order are validated against monotonically increasing versions.
+Breaking job payload changes should use a new task name/version and run consumers side by side. The current queues rely on BullMQ job IDs for duplicate submissions; generalized event version compatibility and outbox replay are not implemented.

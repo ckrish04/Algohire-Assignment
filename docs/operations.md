@@ -2,7 +2,9 @@
 
 ## Deployment
 
-Docker Compose starts the API and Vite/NGINX web frontend. A production deployment should replace demo process state with PostgreSQL plus an outbox, Redis cache, RabbitMQ, and S3-compatible object storage. Deploy API replicas behind a load balancer and keep read models separate.
+Docker Compose currently starts the API, NGINX frontend, Redis with AOF, and independent admit-card and scoring workers. The worker queues use five exponential retry attempts and retain failed jobs for inspection. A production deployment still needs PostgreSQL with an outbox, object storage, authentication, and rebuildable read models. Domain state currently resets when the API process restarts.
+
+Scale worker replicas independently with `docker compose up --scale admit-worker=3 --scale scoring-worker=2`.
 
 ## Admit-card release
 
@@ -27,6 +29,8 @@ Docker Compose starts the API and Vite/NGINX web frontend. A production deployme
 - Retry workers use exponential backoff and bounded DLQs.
 - Department webhooks are signed and replayable after endpoint recovery.
 - Corrupt images go to manual review/DLQ and do not block healthy sheets.
+
+The outbox/inbox, durable domain transactions, and object storage controls above are production requirements, not implemented guarantees in this prototype.
 
 ## Monitoring and alerts
 

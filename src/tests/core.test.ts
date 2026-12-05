@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import request from "supertest";
 import { createApp } from "../app.js";
 import { Store } from "../store.js";
+import { scoreAnswers } from "../scoring.js";
 
 function liveStore() {
   const store = new Store();
@@ -57,6 +58,43 @@ test("sheet upload deduplicates and score/revision traces", async () => {
   assert.equal(result.status, 200);
   assert.equal(result.body.keyVersion, 1);
   assert.equal(result.body.sheetId, "S-1");
+});
+
+test("scoring handles dropped and multi-answer questions with versioned normalisation", () => {
+  const result = scoreAnswers([1, 4, 3, 3], {
+    answers: [[2], [2, 4], null, [3, 4]],
+    keyVersion: 2,
+    normalizationVersion: 3,
+    shiftMean: 1,
+    shiftStandardDeviation: 2,
+    overallMean: 10,
+    overallStandardDeviation: 4
+  });
+  assert.deepEqual(result, {
+    raw: 2.75,
+    normalised: 13.5,
+    wrong: 1,
+    keyVersion: 2,
+    normalizationVersion: 3
+  });
+  assert.equal(scoreAnswers([], {
+    answers: [[2]],
+    keyVersion: 1,
+    normalizationVersion: 1,
+    shiftMean: 0,
+    shiftStandardDeviation: 1,
+    overallMean: 0,
+    overallStandardDeviation: 1
+  }).wrong, 0);
+  assert.throws(() => scoreAnswers([], {
+    answers: [],
+    keyVersion: 1,
+    normalizationVersion: 1,
+    shiftMean: 0,
+    shiftStandardDeviation: 0,
+    overallMean: 0,
+    overallStandardDeviation: 1
+  }), /standard deviation/);
 });
 
 test("centre cancellation reissues only moved seats", async () => {
