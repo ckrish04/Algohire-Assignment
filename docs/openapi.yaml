@@ -1,0 +1,87 @@
+openapi: 3.0.3
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+servers:
+  - url: http://localhost:3000
+paths:
+  /api/health:
+    get:
+      responses:
+        "200": { description: Healthy }
+  /api/auth/login:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { type: string }
+      responses:
+        "200": { description: Demo token }
+  /api/applications:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+                name: { type: string }
+                districtPreferences:
+                  type: array
+                  items: { type: string }
+      responses:
+        "201": { description: Application created }
+  /api/payments/{applicantId}/callback:
+    post:
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Idempotent payment confirmation }
+  /api/allocate:
+    post:
+      responses:
+        "200": { description: Deterministic allocation result }
+  /api/admit-cards/{applicantId}:
+    get:
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Current card status }
+        "202": { description: Card generation in progress }
+  /api/sheets/upload:
+    post:
+      responses:
+        "201": { description: Upload accepted }
+  /api/answer-keys:
+    post:
+      responses:
+        "201": { description: Versioned answer key }
+  /api/score:
+    post:
+      responses:
+        "200": { description: Scores and lineage recorded }
+  /api/results/publish:
+    post:
+      responses:
+        "200": { description: Published revision }
+        "409": { description: Readable sheets remain unscored }
+  /api/results/{applicantId}:
+    get:
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Published result }
+        "404": { description: Unpublished or missing result }

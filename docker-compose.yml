@@ -1,0 +1,13 @@
+services:
+  api:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+  web:
+    build: ./web
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
