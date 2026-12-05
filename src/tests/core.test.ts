@@ -29,8 +29,18 @@ test("allocation is deterministic and has no overfill", async () => {
   const second = [...store.seats.values()].map(s => `${s.applicantId}:${s.centreId}:${s.shift}`).sort();
   assert.deepEqual(first, second);
   for (const centre of store.centres.values()) {
-    const count = [...store.seats.values()].filter(s => s.centreId === centre.id).length;
-    assert.ok(count <= centre.seats);
+    for (let shift = 1; shift <= 3; shift++) {
+      const assigned = [...store.seats.values()].filter(s => s.centreId === centre.id && s.shift === shift);
+      assert.ok(assigned.length <= centre.seats);
+      assert.ok(assigned.filter(s => {
+        const accessibility = store.applicants.get(s.applicantId)?.accessibility;
+        return accessibility === "ground-floor" || accessibility === "both";
+      }).length <= centre.groundFloorSeats);
+      assert.ok(assigned.filter(s => {
+        const accessibility = store.applicants.get(s.applicantId)?.accessibility;
+        return accessibility === "scribe" || accessibility === "both";
+      }).length <= centre.scribeSeats);
+    }
   }
 });
 
@@ -61,16 +71,48 @@ test("centre cancellation reissues only moved seats", async () => {
   }
 });
 
-test("random allocation invariant sequence", async () => {
+test("seeded randomized allocation datasets preserve capacity and accessibility", async () => {
   for (let seed = 1; seed <= 100; seed++) {
     const store = liveStore();
     const app = createApp(store);
-    for (const applicant of store.applicants.values()) {
-      applicant.applicationTime = new Date(Date.UTC(2026, 0, 1, 0, seed % 60, seed % 17)).toISOString();
+    let randomState = seed;
+    const random = () => {
+      randomState = (randomState * 48271) % 2147483647;
+      return randomState / 2147483647;
+    };
+    for (const centre of store.centres.values()) {
+      centre.seats = 1 + Math.floor(random() * 5);
+      centre.groundFloorSeats = Math.floor(random() * (centre.seats + 1));
+      centre.scribeSeats = Math.floor(random() * (centre.seats + 1));
     }
-    await request(app).post("/api/allocate");
+    for (const applicant of store.applicants.values()) {
+      const districts = ["North", "South", "Central"];
+      applicant.districtPreferences = districts.sort(() => random() - 0.5);
+      const needs = [undefined, "ground-floor", "scribe", "both"] as const;
+      applicant.accessibility = needs[Math.floor(random() * needs.length)];
+      applicant.applicationTime = new Date(Date.UTC(2026, 0, 1, 0, Math.floor(random() * 60), Math.floor(random() * 60))).toISOString();
+    }
+    const firstRun = await request(app).post("/api/allocate");
+    const secondRun = await request(app).post("/api/allocate");
+    assert.deepEqual(
+      secondRun.body.seats.map((s: any) => `${s.applicantId}:${s.centreId}:${s.shift}`).sort(),
+      firstRun.body.seats.map((s: any) => `${s.applicantId}:${s.centreId}:${s.shift}`).sort()
+    );
     const allocated = new Set(store.seats.keys());
     assert.equal(allocated.size, store.seats.size);
-    for (const seat of store.seats.values()) assert.ok(store.centres.has(seat.centreId));
+    for (const centre of store.centres.values()) {
+      for (let shift = 1; shift <= 3; shift++) {
+        const assigned = [...store.seats.values()].filter(s => s.centreId === centre.id && s.shift === shift);
+        assert.ok(assigned.length <= centre.seats);
+        assert.ok(assigned.filter(s => {
+          const accessibility = store.applicants.get(s.applicantId)?.accessibility;
+          return accessibility === "ground-floor" || accessibility === "both";
+        }).length <= centre.groundFloorSeats);
+        assert.ok(assigned.filter(s => {
+          const accessibility = store.applicants.get(s.applicantId)?.accessibility;
+          return accessibility === "scribe" || accessibility === "both";
+        }).length <= centre.scribeSeats);
+      }
+    }
   }
 });

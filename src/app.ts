@@ -57,30 +57,45 @@ export function createApp(store = new Store()) {
 
   app.post("/api/allocate", (_req, res) => {
     store.seats.clear();
-    const occupied = new Map<string, number>();
+    const occupied = new Map<string, { total: number; groundFloor: number; scribe: number }>();
     const sorted = [...store.applicants.values()].sort((a, b) =>
       a.applicationTime.localeCompare(b.applicationTime) || a.id.localeCompare(b.id));
     for (const applicant of sorted) {
       if (!applicant.paid) continue;
-      let chosen: string | undefined;
+      let allocation: { centreId: string; shift: number } | undefined;
       for (const district of applicant.districtPreferences) {
         const candidates = [...store.centres.values()]
           .filter(c => c.district === district)
           .sort((a, b) => a.id.localeCompare(b.id));
         for (const centre of candidates) {
-          const shift = ((occupied.get(`${centre.id}:default`) || 0) % 3) + 1;
-          const count = occupied.get(`${centre.id}:${shift}`) || 0;
-          if (count >= centre.seats) continue;
-          if (applicant.accessibility && count >= centre.seats) continue;
-          chosen = centre.id;
-          occupied.set(`${centre.id}:${shift}`, count + 1);
-          break;
+          const shifts = [1, 2, 3].sort((a, b) =>
+            (occupied.get(`${centre.id}:${a}`)?.total || 0) -
+            (occupied.get(`${centre.id}:${b}`)?.total || 0) || a - b);
+          for (const shift of shifts) {
+            const key = `${centre.id}:${shift}`;
+            const count = occupied.get(key) || { total: 0, groundFloor: 0, scribe: 0 };
+            const needsGroundFloor = applicant.accessibility === "ground-floor" || applicant.accessibility === "both";
+            const needsScribe = applicant.accessibility === "scribe" || applicant.accessibility === "both";
+            if (count.total >= centre.seats) continue;
+            if (needsGroundFloor && count.groundFloor >= centre.groundFloorSeats) continue;
+            if (needsScribe && count.scribe >= centre.scribeSeats) continue;
+            allocation = { centreId: centre.id, shift };
+            occupied.set(key, {
+              total: count.total + 1,
+              groundFloor: count.groundFloor + Number(needsGroundFloor),
+              scribe: count.scribe + Number(needsScribe)
+            });
+            break;
+          }
+          if (allocation) break;
         }
-        if (chosen) break;
+        if (allocation) break;
       }
-      if (!chosen) continue;
-      const shift = (([...store.seats.values()].filter(s => s.centreId === chosen).length) % 3) + 1;
-      store.seats.set(applicant.id, { applicantId: applicant.id, centreId: chosen, shift, version: 1, valid: true });
+      if (allocation) {
+        store.seats.set(applicant.id, {
+          applicantId: applicant.id, centreId: allocation.centreId, shift: allocation.shift, version: 1, valid: true
+        });
+      }
     }
     store.bus.publish("allocation.completed", { candidateCount: store.seats.size });
     res.json({ allocated: store.seats.size, seats: [...store.seats.values()] });
@@ -124,6 +139,7 @@ export function createApp(store = new Store()) {
   app.post("/api/admit-cards/:applicantId/generate", (req, res) => {
     const id = req.params.applicantId;
     const previous = store.admitCards.get(id);
+    if (previous?.status === "ready") return res.json(previous);
     if (previous) previous.status = "invalid";
     const card = { applicantId: id, version: (previous?.version || 0) + 1, status: "ready" as const, pdfUrl: `/files/admit-${id}-v${(previous?.version || 0) + 1}.pdf` };
     store.admitCards.set(id, card);
